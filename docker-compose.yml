@@ -1,0 +1,73 @@
+version: '3.8'
+
+networks:
+  inter-network:
+    driver: bridge
+
+services:
+  log-sys:
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    hostname: log-sys
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+      - LOGLEVEL=DEBUG
+      # Runtime tuning: pin to 1 CPU, soft memory cap, less aggressive GC.
+      # GOMEMLIMIT is a Go 1.19+ soft limit; GC will trigger before hitting it.
+      - GOMAXPROCS=1
+      - GOMEMLIMIT=768MiB
+      - GOGC=200
+    ports:
+      - "8080:8080"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    depends_on:
+      - database
+    networks:
+      - inter-network
+  database:
+    image: postgres:17
+    container_name: database
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hoangmp
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: log
+    ports:
+      - "5432:5432"
+    networks:
+      - inter-network
+    volumes:
+      - ./database:/docker-entrypoint-initdb.d
+    # PostgreSQL tuning for a write-heavy, single-replica workload.
+    # - synchronous_commit=off: don't wait for WAL flush on commit
+    #   (acceptable trade-off: lose last few transactions on crash)
+    # - fsync=off + full_page_writes=off: skip WAL fsync (in-container DB)
+    # - shared_buffers=256MB: large cache for 1GB container
+    # - wal_buffers=16MB: large WAL cache to absorb bursts
+    # - max_connections=200: headroom for connection pool
+    command:
+      - "postgres"
+      - "-c"
+      - "synchronous_commit=off"
+      - "-c"
+      - "fsync=off"
+      - "-c"
+      - "full_page_writes=off"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "wal_buffers=16MB"
+      - "-c"
+      - "checkpoint_completion_target=0.9"
+      - "-c"
+      - "effective_cache_size=512MB"
